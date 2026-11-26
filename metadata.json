@@ -1,0 +1,6 @@
+{
+  "name": "GerkiFarms",
+  "description": "Wholesale vegetable marketplace and real-time vendor operations portal with tiered INR bulk pricing, guest and verified buyer checkout, morning mandi delivery slots, printable invoices, inventory control, site assets manager, and daily sales analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

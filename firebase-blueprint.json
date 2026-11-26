@@ -1,0 +1,251 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private buyer, vendor, or admin account profile containing contact and business PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "businessType": { "type": "string", "enum": ["retailer", "restaurant", "mandi_vendor", "wholesaler", "caterer", "individual"] },
+        "address": { "type": "string", "maxLength": 300 },
+        "city": { "type": "string", "maxLength": 80 },
+        "gstNumber": { "type": "string", "maxLength": 20 },
+        "role": { "type": "string", "enum": ["buyer", "vendor", "admin"] },
+        "vendorRequestStatus": { "type": "string", "enum": ["none", "pending", "approved", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "role", "vendorRequestStatus", "createdAt", "updatedAt"]
+    },
+    "VendorRegistry": {
+      "title": "VendorRegistry",
+      "description": "Admin-managed authoritative vendor role entry verified inside Firestore Security Rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "approvedBy": { "type": "string", "maxLength": 150 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "approvedBy", "active", "createdAt"]
+    },
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Superadmin-managed authoritative Superadmin delegation registry verified inside Firestore Security Rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "grantedBy": { "type": "string", "maxLength": 150 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "grantedBy", "active", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Wholesale vegetable lot with INR base rate, crate/quintal tier discounts, and live stock in kg.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "variety": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "enum": ["Leafy Greens", "Roots & Tubers", "Tomatoes & Peppers", "Onions & Alliums", "Gourds & Squash", "Crucifers & Pods"] },
+        "origin": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "grade": { "type": "string", "enum": ["A+ Export", "Grade A Mandi", "Organic Certified", "Farm Fresh"] },
+        "pricePerKg": { "type": "number" },
+        "crateWeightKg": { "type": "number" },
+        "crateDiscountPct": { "type": "number" },
+        "quintalWeightKg": { "type": "number" },
+        "quintalDiscountPct": { "type": "number" },
+        "stockKg": { "type": "number" },
+        "lowStockThresholdKg": { "type": "number" },
+        "minOrderKg": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "description": { "type": "string", "maxLength": 500 },
+        "isAvailable": { "type": "boolean" },
+        "lastOrderNumber": { "type": "string", "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "vendorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vendorName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "category",
+        "origin",
+        "grade",
+        "pricePerKg",
+        "crateWeightKg",
+        "crateDiscountPct",
+        "quintalWeightKg",
+        "quintalDiscountPct",
+        "stockKg",
+        "lowStockThresholdKg",
+        "minOrderKg",
+        "imageUrl",
+        "description",
+        "isAvailable",
+        "vendorUid",
+        "vendorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Private wholesale order containing buyer contact details, locked INR pricing, delivery slot, and fulfillment state.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "minLength": 6, "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "isGuest": { "type": "boolean" },
+        "buyerUid": { "type": "string", "maxLength": 128 },
+        "buyerDetails": { "type": "object" },
+        "items": { "type": "array" },
+        "subtotalInr": { "type": "number" },
+        "bulkSavingsInr": { "type": "number" },
+        "deliveryFeeInr": { "type": "number" },
+        "totalInr": { "type": "number" },
+        "totalKg": { "type": "number" },
+        "deliveryDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "deliverySlot": { "type": "string", "enum": ["04:00 AM - 06:00 AM", "06:00 AM - 08:00 AM", "08:00 AM - 10:00 AM", "02:00 PM - 04:00 PM"] },
+        "paymentMethod": { "type": "string", "enum": ["cod", "upi_on_delivery", "wholesale_credit"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "verified", "failed"] },
+        "paymentReference": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["placed", "confirmed", "packed", "dispatched", "delivered", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderNumber",
+        "isGuest",
+        "buyerDetails",
+        "items",
+        "subtotalInr",
+        "bulkSavingsInr",
+        "deliveryFeeInr",
+        "totalInr",
+        "totalKg",
+        "deliveryDate",
+        "deliverySlot",
+        "paymentMethod",
+        "paymentStatus",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Sanitized PII-free order tracking projection for exact orderNumber lookup by guest and signed-in buyers.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 6, "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["placed", "confirmed", "packed", "dispatched", "delivered", "cancelled"] },
+        "paymentStatus": { "type": "string", "enum": ["pending", "verified", "failed"] },
+        "deliveryDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "deliverySlot": { "type": "string", "enum": ["04:00 AM - 06:00 AM", "06:00 AM - 08:00 AM", "08:00 AM - 10:00 AM", "02:00 PM - 04:00 PM"] },
+        "itemCount": { "type": "number" },
+        "totalKg": { "type": "number" },
+        "totalInr": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "orderNumber", "status", "paymentStatus", "deliveryDate", "deliverySlot", "itemCount", "totalKg", "totalInr", "updatedAt"]
+    },
+    "SiteAsset": {
+      "title": "SiteAsset",
+      "description": "Admin-managed storefront slideshow slides, farm showcase videos, and harvest story cards.",
+      "type": "object",
+      "properties": {
+        "assetType": { "type": "string", "enum": ["slideshow", "video", "story"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "mediaUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "posterUrl": { "type": "string", "maxLength": 500 },
+        "ctaLabel": { "type": "string", "maxLength": 40 },
+        "tag": { "type": "string", "maxLength": 40 },
+        "durationLabel": { "type": "string", "maxLength": 24 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assetType", "title", "mediaUrl", "sortOrder", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only accountability log recording vendor and admin mutations.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 150 },
+        "action": {
+          "type": "string",
+          "enum": [
+            "product_create",
+            "product_update",
+            "product_delete",
+            "stock_restock",
+            "order_status_change",
+            "payment_verified",
+            "vendor_granted",
+            "vendor_revoked",
+            "admin_granted",
+            "admin_revoked",
+            "site_asset_change"
+          ]
+        },
+        "targetCollection": { "type": "string", "maxLength": 40 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "action", "targetCollection", "targetId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles and business addresses isolated to owner and admin."
+    },
+    "/vendors/{uid}": {
+      "schema": { "$ref": "#/entities/VendorRegistry" },
+      "description": "Admin-managed vendor access allowlist checked in security rules."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Superadmin-managed delegated Superadmin allowlist checked in security rules."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Public wholesale vegetable catalog with vendor-only authoring and guarded stock deduction."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Private buyer and guest wholesale orders readable only by owning buyer, vendors, and admin."
+    },
+    "/orderTracking/{orderNumber}": {
+      "schema": { "$ref": "#/entities/OrderTracking" },
+      "description": "Sanitized PII-free order tracking mirror accessible only by exact document get."
+    },
+    "/siteAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/SiteAsset" },
+      "description": "Storefront hero slideshow, showcase video, and harvest story assets managed by vendors/admin."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable append-only security and operations audit trail."
+    }
+  }
+}
