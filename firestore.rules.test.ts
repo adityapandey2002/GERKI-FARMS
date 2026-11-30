@@ -97,4 +97,11 @@ describe('Firestore Security Rules — Eight Pillars & Dirty Dozen Verification'
     expect(rulesContent).toMatch(/match \/admins\/\{uid\}[\s\S]*?allow delete: if isValidId\(uid\) && isAdmin\(\) && uid != request\.auth\.uid;/);
     expect(rulesContent).toContain("'admin_granted', 'admin_revoked'");
   });
+
+  it('Site Assets Image Compression Guard: allows only bounded JPEG/WebP base64 data URLs and keeps video streams HTTPS-only', () => {
+    expect(rulesContent).toContain("url.matches('^data:image/(jpeg|webp);base64,[A-Za-z0-9+/=]+$')");
+    expect(rulesContent).toContain('url.size() <= 300000');
+    expect(rulesContent).toContain("data.assetType == 'video' && isSafeUrl(data.mediaUrl)");
+    expect(rulesContent).toContain("data.assetType in ['slideshow', 'story'] && isSafeSiteImageUrl(data.mediaUrl)");
+  });
 });

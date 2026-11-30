@@ -66,6 +66,21 @@ service cloud.firestore {
       return !(field in data) || data[field] == '' || isSafeUrl(data[field]);
     }
 
+    function isSafeCompressedImageDataUrl(url) {
+      return url is string &&
+        url.size() >= 30 &&
+        url.size() <= 300000 &&
+        url.matches('^data:image/(jpeg|webp);base64,[A-Za-z0-9+/=]+$');
+    }
+
+    function isSafeSiteImageUrl(url) {
+      return isSafeUrl(url) || isSafeCompressedImageDataUrl(url);
+    }
+
+    function isOptionalSafeSiteImageUrl(data, field) {
+      return !(field in data) || data[field] == '' || isSafeSiteImageUrl(data[field]);
+    }
+
     // ---------------------------------------------------------
     // Validation Blueprints (Anti-Update-Gap Helpers)
     // ---------------------------------------------------------
@@ -252,8 +267,11 @@ service cloud.firestore {
         data.assetType in ['slideshow', 'video', 'story'] &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
         (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 240)) &&
-        isSafeUrl(data.mediaUrl) &&
-        isOptionalSafeUrl(data, 'posterUrl') &&
+        (
+          (data.assetType == 'video' && isSafeUrl(data.mediaUrl)) ||
+          (data.assetType in ['slideshow', 'story'] && isSafeSiteImageUrl(data.mediaUrl))
+        ) &&
+        isOptionalSafeSiteImageUrl(data, 'posterUrl') &&
         (!('ctaLabel' in data) || (data.ctaLabel is string && data.ctaLabel.size() <= 40)) &&
         (!('tag' in data) || (data.tag is string && data.tag.size() <= 40)) &&
         (!('durationLabel' in data) || (data.durationLabel is string && data.durationLabel.size() <= 24)) &&

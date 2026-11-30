@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   addDoc,
   collection,
@@ -8,9 +8,35 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { Edit2, Eye, EyeOff, Film, Images, Plus, Sparkles, Trash2 } from 'lucide-react';
+import {
+  CheckCircle2,
+  Edit2,
+  Eye,
+  EyeOff,
+  Film,
+  Images,
+  Link2,
+  Plus,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+} from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { sanitizeText, validateSiteAssetPayload } from '../lib/pricingAndSecurity';
+import {
+  ACCEPT_IMAGE_ATTR,
+  compressSiteAssetImage,
+  estimateDataUrlBytes,
+  formatFileSize,
+  MAX_DATA_URL_LENGTH,
+  type CompressedImageResult,
+  type CompressionFormat,
+  type CompressionPreset,
+} from '../lib/imageCompression';
+import {
+  isSafeCompressedImageDataUrl,
+  sanitizeText,
+  validateSiteAssetPayload,
+} from '../lib/pricingAndSecurity';
 import { DEFAULT_SITE_ASSETS, STUDIO_IMAGE_PRESETS } from '../lib/seedData';
 import type { AuditAction, SiteAsset, SiteAssetType } from '../types';
 import { ResilientImage } from './ResilientImage';
@@ -22,6 +48,8 @@ interface SiteAssetsManagerProps {
   onLogAudit: (action: AuditAction, targetCollection: string, targetId: string, summary: string) => Promise<void>;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
+
+type ImageSourceMode = 'upload' | 'preset' | 'url';
 
 const EMPTY_FORM = {
   assetType: 'slideshow' as SiteAssetType,
@@ -49,13 +77,40 @@ export const SiteAssetsManager: React.FC<SiteAssetsManagerProps> = ({
   const [seeding, setSeeding] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
 
+  // Image upload & client-side compression state
+  const [imageSourceMode, setImageSourceMode] = useState<ImageSourceMode>('upload');
+  const [compressionPreset, setCompressionPreset] = useState<CompressionPreset>('balanced');
+  const [compressionFormat, setCompressionFormat] = useState<CompressionFormat>('auto');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [compressionInfo, setCompressionInfo] = useState<CompressedImageResult | null>(null);
+  const [compressing, setCompressing] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const filteredAssets = assets
     .filter((a) => filterType === 'all' || a.assetType === filterType)
     .sort((a, b) => a.assetType.localeCompare(b.assetType) || a.sortOrder - b.sortOrder);
 
+  const clearUploadState = () => {
+    setSelectedFile(null);
+    setCompressionInfo(null);
+    setUploadError(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const detectSourceMode = (url: string): ImageSourceMode => {
+    if (isSafeCompressedImageDataUrl(url)) return 'upload';
+    if (STUDIO_IMAGE_PRESETS.some((p) => p.url === url)) return 'preset';
+    return 'url';
+  };
+
   const startEdit = (asset: SiteAsset) => {
     setEditingId(asset.id);
     setErrors([]);
+    clearUploadState();
+    const targetImage = asset.assetType === 'video' ? asset.posterUrl || '' : asset.mediaUrl;
+    setImageSourceMode(detectSourceMode(targetImage));
     setForm({
       assetType: asset.assetType,
       title: asset.title,
@@ -73,7 +128,69 @@ export const SiteAssetsManager: React.FC<SiteAssetsManagerProps> = ({
   const resetForm = () => {
     setEditingId(null);
     setErrors([]);
+    clearUploadState();
+    setImageSourceMode('upload');
     setForm(EMPTY_FORM);
+  };
+
+  const runCompression = async (
+    file: File,
+    preset: CompressionPreset,
+    format: CompressionFormat,
+    assetType: SiteAssetType
+  ) => {
+    setCompressing(true);
+    setUploadError(null);
+    try {
+      const isStory = assetType === 'story';
+      const maxWidth =
+        preset === 'high' ? (isStory ? 1120 : 1440) : preset === 'compact' ? (isStory ? 760 : 960) : isStory ? 960 : 1280;
+      const maxHeight =
+        preset === 'high' ? (isStory ? 1120 : 1080) : preset === 'compact' ? (isStory ? 760 : 720) : isStory ? 960 : 900;
+
+      const result = await compressSiteAssetImage(file, {
+        preset,
+        format,
+        maxWidth,
+        maxHeight,
+      });
+
+      setCompressionInfo(result);
+      setForm((prev) =>
+        assetType === 'video'
+          ? { ...prev, posterUrl: result.dataUrl }
+          : { ...prev, mediaUrl: result.dataUrl }
+      );
+      onNotify(
+        'success',
+        `Image compressed (${result.savingsPct}% smaller)`,
+        `${formatFileSize(result.originalBytes)} → ${formatFileSize(result.compressedBytes)} (${result.width}×${result.height})`
+      );
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Unable to compress image.');
+    } finally {
+      setCompressing(false);
+    }
+  };
+
+  const handleFileSelected = async (file: File | null | undefined) => {
+    if (!file) return;
+    setSelectedFile(file);
+    await runCompression(file, compressionPreset, compressionFormat, form.assetType);
+  };
+
+  const handlePresetChange = async (nextPreset: CompressionPreset) => {
+    setCompressionPreset(nextPreset);
+    if (selectedFile) {
+      await runCompression(selectedFile, nextPreset, compressionFormat, form.assetType);
+    }
+  };
+
+  const handleFormatChange = async (nextFormat: CompressionFormat) => {
+    setCompressionFormat(nextFormat);
+    if (selectedFile) {
+      await runCompression(selectedFile, compressionPreset, nextFormat, form.assetType);
+    }
   };
 
   const handleSeedDefaults = async () => {
@@ -128,12 +245,18 @@ export const SiteAssetsManager: React.FC<SiteAssetsManagerProps> = ({
     }
 
     setSaving(true);
+    const trimmedMedia = form.mediaUrl.trim();
+    const trimmedPoster = form.assetType === 'video' ? form.posterUrl.trim() : '';
     const payload = {
       assetType: form.assetType,
       title: sanitizeText(form.title, 120),
       subtitle: sanitizeText(form.subtitle, 240),
-      mediaUrl: form.mediaUrl.trim().slice(0, 500),
-      posterUrl: form.assetType === 'video' ? form.posterUrl.trim().slice(0, 500) : '',
+      mediaUrl:
+        form.assetType === 'video'
+          ? trimmedMedia.slice(0, 500)
+          : trimmedMedia.slice(0, MAX_DATA_URL_LENGTH),
+      posterUrl:
+        form.assetType === 'video' ? trimmedPoster.slice(0, MAX_DATA_URL_LENGTH) : '',
       ctaLabel: sanitizeText(form.ctaLabel, 40),
       tag: sanitizeText(form.tag, 40),
       durationLabel: sanitizeText(form.durationLabel, 24),
@@ -266,13 +389,16 @@ export const SiteAssetsManager: React.FC<SiteAssetsManagerProps> = ({
               value={form.assetType}
               onChange={(e) => {
                 const nextType = e.target.value as SiteAssetType;
+                clearUploadState();
                 setForm((prev) => ({
                   ...prev,
                   assetType: nextType,
                   mediaUrl:
                     nextType === 'video'
                       ? 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
-                      : STUDIO_IMAGE_PRESETS[0].url,
+                      : prev.assetType === 'video'
+                        ? STUDIO_IMAGE_PRESETS[0].url
+                        : prev.mediaUrl,
                 }));
               }}
               className="w-full min-h-[42px] px-3 py-2 text-sm border border-[#E5DED2] rounded-lg focus:outline-none focus:border-[#1B4332]"
@@ -363,12 +489,11 @@ export const SiteAssetsManager: React.FC<SiteAssetsManagerProps> = ({
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* Video Stream URL (shown for video assets) */}
+        {form.assetType === 'video' && (
           <div>
             <label className="block text-xs font-medium text-[#5C655E] mb-1">
-              {form.assetType === 'video'
-                ? 'Verified HTTPS Video URL (YouTube, Vimeo, or .mp4) *'
-                : 'Image URL (HTTPS or GerkiFarms Studio Preset) *'}
+              Verified HTTPS Video URL (YouTube, Vimeo, or .mp4/.webm) *
             </label>
             <input
               type="text"
@@ -376,56 +501,249 @@ export const SiteAssetsManager: React.FC<SiteAssetsManagerProps> = ({
               maxLength={500}
               value={form.mediaUrl}
               onChange={(e) => setForm((prev) => ({ ...prev, mediaUrl: e.target.value }))}
-              placeholder={
-                form.assetType === 'video'
-                  ? 'https://www.youtube.com/watch?v=...'
-                  : 'https://... or choose preset'
-              }
+              placeholder="https://www.youtube.com/watch?v=..."
               className="w-full min-h-[42px] px-3 py-2 text-sm font-mono border border-[#E5DED2] rounded-lg focus:outline-none focus:border-[#1B4332]"
             />
           </div>
+        )}
 
-          {form.assetType === 'video' ? (
-            <div>
-              <label className="block text-xs font-medium text-[#5C655E] mb-1">
-                Video Poster Thumbnail Preset
-              </label>
-              <select
-                value={form.posterUrl}
-                onChange={(e) => setForm((prev) => ({ ...prev, posterUrl: e.target.value }))}
-                className="w-full min-h-[42px] px-3 py-2 text-sm border border-[#E5DED2] rounded-lg focus:outline-none focus:border-[#1B4332]"
-              >
-                {STUDIO_IMAGE_PRESETS.map((preset) => (
-                  <option key={preset.url} value={preset.url}>
-                    {preset.label}
-                  </option>
-                ))}
-              </select>
+        {/* Image Upload + Compression / Studio Preset / HTTPS URL Selector */}
+        {(() => {
+          const activeImageUrl = form.assetType === 'video' ? form.posterUrl : form.mediaUrl;
+          const isUploadedDataUrl = isSafeCompressedImageDataUrl(activeImageUrl);
+          const setActiveImageUrl = (nextUrl: string) => {
+            setForm((prev) =>
+              prev.assetType === 'video' ? { ...prev, posterUrl: nextUrl } : { ...prev, mediaUrl: nextUrl }
+            );
+          };
+
+          return (
+            <div className="rounded-xl border border-[#E5DED2] bg-[#FAF7F2]/60 p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-[#1F2421]">
+                    {form.assetType === 'video'
+                      ? 'Video Poster Thumbnail Image'
+                      : form.assetType === 'story'
+                        ? 'Harvest Story Image *'
+                        : 'Hero Slideshow Image *'}
+                  </p>
+                  <p className="text-[11px] text-[#5C655E]">
+                    Upload JPG, PNG, WebP, AVIF, or GIF — automatically resized &amp; compressed for
+                    fast storefront rendering.
+                  </p>
+                </div>
+
+                <div className="inline-flex p-0.5 bg-white border border-[#E5DED2] rounded-lg text-xs">
+                  {(
+                    [
+                      { key: 'upload', label: 'Upload Image', icon: <UploadCloud className="w-3.5 h-3.5" /> },
+                      { key: 'preset', label: 'Studio Photo', icon: <Images className="w-3.5 h-3.5" /> },
+                      { key: 'url', label: 'HTTPS URL', icon: <Link2 className="w-3.5 h-3.5" /> },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setImageSourceMode(tab.key)}
+                      className={`px-2.5 py-1.5 rounded-md font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                        imageSourceMode === tab.key
+                          ? 'bg-[#1B4332] text-white'
+                          : 'text-[#5C655E] hover:text-[#1F2421]'
+                      }`}
+                    >
+                      {tab.icon}
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {imageSourceMode === 'upload' && (
+                <div className="space-y-3">
+                  {/* Compression Controls */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#5C655E] mb-1">
+                        Compression Quality
+                      </label>
+                      <select
+                        value={compressionPreset}
+                        disabled={compressing}
+                        onChange={(e) => handlePresetChange(e.target.value as CompressionPreset)}
+                        className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-white border border-[#E5DED2] rounded-lg focus:outline-none focus:border-[#1B4332]"
+                      >
+                        <option value="balanced">Balanced (Recommended · Crisp &amp; Fast)</option>
+                        <option value="high">High Detail (Larger HD Banner)</option>
+                        <option value="compact">Compact (Fastest Mobile Load)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#5C655E] mb-1">
+                        Output Format
+                      </label>
+                      <select
+                        value={compressionFormat}
+                        disabled={compressing}
+                        onChange={(e) => handleFormatChange(e.target.value as CompressionFormat)}
+                        className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-white border border-[#E5DED2] rounded-lg focus:outline-none focus:border-[#1B4332]"
+                      >
+                        <option value="auto">Auto Optimized (WebP / JPEG Fallback)</option>
+                        <option value="jpeg">Standard JPEG (.jpg)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Drag & Drop / File Picker Zone */}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={ACCEPT_IMAGE_ATTR}
+                    className="hidden"
+                    onChange={(e) => handleFileSelected(e.target.files?.[0])}
+                  />
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => fileInputRef.current?.click()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        fileInputRef.current?.click();
+                      }
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDragging(false);
+                      handleFileSelected(e.dataTransfer.files?.[0]);
+                    }}
+                    className={`rounded-xl border-2 border-dashed p-5 text-center transition-colors cursor-pointer ${
+                      isDragging
+                        ? 'border-[#1B4332] bg-[#EAF4EE]'
+                        : 'border-[#D5CCBC] bg-white hover:border-[#1B4332]'
+                    }`}
+                  >
+                    <UploadCloud className="w-6 h-6 text-[#1B4332] mx-auto mb-2" />
+                    <p className="text-xs sm:text-sm font-semibold text-[#1F2421]">
+                      {compressing
+                        ? 'Compressing & optimizing image...'
+                        : selectedFile
+                          ? `Replace "${selectedFile.name}"`
+                          : isUploadedDataUrl
+                            ? 'Click or drop a new image to replace compressed upload'
+                            : 'Click to browse or drop JPG, PNG, WebP, or AVIF image here'}
+                    </p>
+                    <p className="text-[11px] text-[#5C655E] mt-1">
+                      Up to 15 MB source photo · Auto-compressed under 200 KB for instant page loads
+                    </p>
+                  </div>
+
+                  {uploadError && (
+                    <p className="text-xs font-medium text-[#DC2626] bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      {uploadError}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {imageSourceMode === 'preset' && (
+                <div>
+                  <label className="block text-xs font-medium text-[#5C655E] mb-1">
+                    GerkiFarms Studio Photo Preset
+                  </label>
+                  <select
+                    value={
+                      STUDIO_IMAGE_PRESETS.some((p) => p.url === activeImageUrl) ? activeImageUrl : ''
+                    }
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        clearUploadState();
+                        setActiveImageUrl(e.target.value);
+                      }
+                    }}
+                    className="w-full min-h-[42px] px-3 py-2 text-sm bg-white border border-[#E5DED2] rounded-lg focus:outline-none focus:border-[#1B4332]"
+                  >
+                    <option value="">Select a studio photo...</option>
+                    {STUDIO_IMAGE_PRESETS.map((preset) => (
+                      <option key={preset.url} value={preset.url}>
+                        {preset.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {imageSourceMode === 'url' && (
+                <div>
+                  <label className="block text-xs font-medium text-[#5C655E] mb-1">
+                    Custom HTTPS Image URL {form.assetType !== 'video' ? '*' : '(Optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    required={form.assetType !== 'video'}
+                    maxLength={500}
+                    value={isUploadedDataUrl ? '' : activeImageUrl}
+                    onChange={(e) => {
+                      clearUploadState();
+                      setActiveImageUrl(e.target.value);
+                    }}
+                    placeholder="https://cdn.example.com/gerkifarms-banner.jpg"
+                    className="w-full min-h-[42px] px-3 py-2 text-sm font-mono bg-white border border-[#E5DED2] rounded-lg focus:outline-none focus:border-[#1B4332]"
+                  />
+                </div>
+              )}
+
+              {/* Live Preview + Compression Telemetry */}
+              {activeImageUrl && (
+                <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3.5 p-3 rounded-lg bg-white border border-[#E5DED2]">
+                  <div className="w-28 h-20 rounded-lg overflow-hidden border border-[#E5DED2] bg-[#F1ECE3] shrink-0">
+                    <ResilientImage src={activeImageUrl} alt={form.title || 'Site asset preview'} />
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-1 text-xs">
+                    {compressionInfo ? (
+                      <>
+                        <p className="font-semibold text-[#1B4332] inline-flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Compressed &amp; ready ({compressionInfo.savingsPct}% smaller)
+                        </p>
+                        <p className="font-mono text-[11px] text-[#5C655E] tabular-nums">
+                          {formatFileSize(compressionInfo.originalBytes)} →{' '}
+                          <strong className="text-[#1F2421]">
+                            {formatFileSize(compressionInfo.compressedBytes)}
+                          </strong>{' '}
+                          · {compressionInfo.width}×{compressionInfo.height}px ·{' '}
+                          {compressionInfo.outputMime === 'image/webp' ? 'WEBP' : 'JPEG'}
+                        </p>
+                      </>
+                    ) : isUploadedDataUrl ? (
+                      <>
+                        <p className="font-semibold text-[#1B4332] inline-flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Compressed uploaded image active
+                        </p>
+                        <p className="font-mono text-[11px] text-[#5C655E] tabular-nums">
+                          Stored size: {formatFileSize(estimateDataUrlBytes(activeImageUrl))}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="font-semibold text-[#1F2421]">Active Preview</p>
+                        <p className="font-mono text-[11px] text-[#5C655E] truncate">
+                          {activeImageUrl}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-medium text-[#5C655E] mb-1">
-                Quick-Pick GerkiFarms Studio Photo
-              </label>
-              <select
-                value={
-                  STUDIO_IMAGE_PRESETS.some((p) => p.url === form.mediaUrl) ? form.mediaUrl : ''
-                }
-                onChange={(e) => {
-                  if (e.target.value) setForm((prev) => ({ ...prev, mediaUrl: e.target.value }));
-                }}
-                className="w-full min-h-[42px] px-3 py-2 text-sm border border-[#E5DED2] rounded-lg focus:outline-none focus:border-[#1B4332]"
-              >
-                <option value="">Custom HTTPS URL</option>
-                {STUDIO_IMAGE_PRESETS.map((preset) => (
-                  <option key={preset.url} value={preset.url}>
-                    {preset.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-        </div>
+          );
+        })()}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
           <label className="inline-flex items-center gap-2 text-xs font-medium text-[#1F2421] cursor-pointer">
@@ -439,7 +757,7 @@ export const SiteAssetsManager: React.FC<SiteAssetsManagerProps> = ({
           </label>
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || compressing}
             className="min-h-[42px] px-5 py-2 rounded-lg bg-[#1B4332] hover:bg-[#143326] text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
           >
             <Plus className="w-4 h-4" />

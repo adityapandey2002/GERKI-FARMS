@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Sprout } from 'lucide-react';
 
 interface ResilientImageProps {
@@ -15,6 +15,10 @@ export const ResilientImage: React.FC<ResilientImageProps> = ({
   fallbackTitle,
 }) => {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (
@@ -39,6 +43,7 @@ export const ResilientImage: React.FC<ResilientImageProps> = ({
       onError={() => setFailed(true)}
       className={className}
       loading="lazy"
+      decoding="async"
     />
   );
 };

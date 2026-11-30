@@ -47,6 +47,8 @@ export function sanitizeText(value: string, maxLength: number): string {
   return value.replace(/\s+/g, ' ').trim().slice(0, maxLength);
 }
 
+export const MAX_COMPRESSED_IMAGE_DATA_URL_LENGTH = 300_000;
+
 export function isSafeAssetUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed || trimmed.length > 500) return false;
@@ -57,6 +59,18 @@ export function isSafeAssetUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function isSafeCompressedImageDataUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (trimmed.length < 30 || trimmed.length > MAX_COMPRESSED_IMAGE_DATA_URL_LENGTH) {
+    return false;
+  }
+  return /^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed);
+}
+
+export function isSafeSiteImageUrl(url: string): boolean {
+  return isSafeAssetUrl(url) || isSafeCompressedImageDataUrl(url);
 }
 
 export function getEmbedVideoUrl(url: string): { kind: 'iframe' | 'video' | 'invalid'; src: string } {
@@ -322,14 +336,19 @@ export function validateSiteAssetPayload(input: {
   if (sanitizeText(input.title, 120).length < 2) {
     errors.push('Title must be at least 2 characters.');
   }
-  if (!isSafeAssetUrl(input.mediaUrl)) {
-    errors.push('Media URL must be an https:// link or a built-in GerkiFarms studio asset.');
+  if (input.assetType === 'video') {
+    if (!isSafeAssetUrl(input.mediaUrl) || getEmbedVideoUrl(input.mediaUrl).kind === 'invalid') {
+      errors.push('Video URL must be a valid HTTPS YouTube, Vimeo, or direct .mp4/.webm stream.');
+    }
+  } else if (!isSafeSiteImageUrl(input.mediaUrl)) {
+    errors.push(
+      'Image must be a compressed upload (JPG/PNG/WebP), an https:// link, or a built-in GerkiFarms studio photo.'
+    );
   }
-  if (input.assetType === 'video' && getEmbedVideoUrl(input.mediaUrl).kind === 'invalid') {
-    errors.push('Video URL must be a valid HTTPS YouTube, Vimeo, or direct .mp4/.webm stream.');
-  }
-  if (input.posterUrl && input.posterUrl.trim() !== '' && !isSafeAssetUrl(input.posterUrl)) {
-    errors.push('Poster URL must be an https:// link or a built-in GerkiFarms studio asset.');
+  if (input.posterUrl && input.posterUrl.trim() !== '' && !isSafeSiteImageUrl(input.posterUrl)) {
+    errors.push(
+      'Poster image must be a compressed upload (JPG/PNG/WebP), an https:// link, or a built-in GerkiFarms studio photo.'
+    );
   }
   if (!Number.isFinite(input.sortOrder) || input.sortOrder < 0 || input.sortOrder > 1000) {
     errors.push('Sort order must be between 0 and 1000.');

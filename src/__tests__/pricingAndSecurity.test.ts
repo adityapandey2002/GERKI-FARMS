@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  calculateTargetDimensions,
+  formatFileSize,
+  isAllowedUploadMime,
+} from '../lib/imageCompression';
+import {
   calculateCartSummary,
   calculateLineItem,
   computeCategoryStockHealth,
@@ -11,6 +16,8 @@ import {
   getUnitEffectivePrice,
   isCriticalLowStock,
   isSafeAssetUrl,
+  isSafeCompressedImageDataUrl,
+  isSafeSiteImageUrl,
   isValidStatusTransition,
   STANDARD_DELIVERY_FEE_INR,
   validateCheckoutBuyer,
@@ -184,6 +191,60 @@ describe('Security Validation, URL Hygiene & Input Guards', () => {
   it('generates valid GerkiFarms order numbers matching security rule regex', () => {
     const code = generateOrderNumber();
     expect(code).toMatch(/^GF-\d{4}-[A-Z0-9]{6}$/);
+  });
+
+  it('validates compressed JPEG/WebP site asset uploads while blocking SVG/HTML XSS and oversized payloads', () => {
+    const validJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAA==';
+    const validWebp = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=';
+    const svgXss = 'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+';
+    const htmlXss = 'data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==';
+
+    expect(isSafeCompressedImageDataUrl(validJpeg)).toBe(true);
+    expect(isSafeCompressedImageDataUrl(validWebp)).toBe(true);
+    expect(isSafeCompressedImageDataUrl(svgXss)).toBe(false);
+    expect(isSafeCompressedImageDataUrl(htmlXss)).toBe(false);
+    expect(isSafeSiteImageUrl(validWebp)).toBe(true);
+    expect(isSafeSiteImageUrl(svgXss)).toBe(false);
+
+    expect(
+      validateSiteAssetPayload({
+        assetType: 'slideshow',
+        title: 'Fresh Morning Harvest',
+        mediaUrl: validJpeg,
+        sortOrder: 1,
+      })
+    ).toEqual([]);
+
+    // Videos must still require HTTPS stream URLs, while posters may use compressed uploads
+    expect(
+      validateSiteAssetPayload({
+        assetType: 'video',
+        title: 'Packhouse Tour',
+        mediaUrl: 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
+        posterUrl: validWebp,
+        sortOrder: 1,
+      })
+    ).toEqual([]);
+
+    expect(
+      validateSiteAssetPayload({
+        assetType: 'video',
+        title: 'Invalid Video Data URI',
+        mediaUrl: validJpeg,
+        sortOrder: 1,
+      }).length
+    ).toBeGreaterThan(0);
+
+    // Compression utility MIME & dimension guards
+    expect(isAllowedUploadMime('image/jpeg', 'farm.jpg')).toBe(true);
+    expect(isAllowedUploadMime('image/png', 'crate.png')).toBe(true);
+    expect(isAllowedUploadMime('image/webp', 'slide.webp')).toBe(true);
+    expect(isAllowedUploadMime('image/svg+xml', 'icon.svg')).toBe(false);
+    expect(isAllowedUploadMime('application/pdf', 'doc.pdf')).toBe(false);
+
+    expect(calculateTargetDimensions(3840, 2160, 1280, 900)).toEqual({ width: 1280, height: 720 });
+    expect(calculateTargetDimensions(800, 600, 1280, 900)).toEqual({ width: 800, height: 600 });
+    expect(formatFileSize(1024 * 150)).toBe('150 KB');
   });
 });
 
